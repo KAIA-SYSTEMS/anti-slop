@@ -14,10 +14,29 @@ const timerMethods = new Set([
 ]);
 const timerModules = ["@sinonjs/fake-timers"];
 const testClockMethods = new Set(["adjust", "setTime"]);
+const testClockModules = new Set(["effect/testing/TestClock", "effect/TestClock"]);
 
 function isTestClockModule(node: ESTree.Expression, sourceCode: SourceCode): boolean {
   return isEffectExport(node, sourceCode, "effect/testing", "TestClock") ||
     isEffectExport(node, sourceCode, "effect", "TestClock");
+}
+
+function isTestClockCallback(
+  callback: ESTree.Node,
+  parameter: ESTree.Node,
+  sourceCode: SourceCode,
+): boolean {
+  if (callback.type !== "ArrowFunctionExpression" && callback.type !== "FunctionExpression") return false;
+  const call = callback.parent;
+  if (callback.params[0] !== parameter || call.type !== "CallExpression" ||
+    call.arguments[0] !== callback) return false;
+  const callee = call.callee;
+  if (callee.type === "Identifier") {
+    const origin = importOrigin(callee, sourceCode);
+    return origin !== undefined && testClockModules.has(origin.module) && origin.name === "testClockWith";
+  }
+  return callee.type === "MemberExpression" && memberName(callee) === "testClockWith" &&
+    isTestClockModule(callee.object, sourceCode);
 }
 
 function callbackParameterType(
@@ -42,6 +61,7 @@ function isTestClockInstance(node: ESTree.Expression, sourceCode: SourceCode): b
   const definition = resolveVariable(node, sourceCode)?.defs[0];
   if (definition?.name.type !== "Identifier") return false;
   const binding = definition.name;
+  if (definition.type === "Parameter" && isTestClockCallback(definition.node, binding, sourceCode)) return true;
   const type = binding.typeAnnotation?.typeAnnotation ??
     (definition.type === "Parameter" ? callbackParameterType(definition.node, binding, sourceCode) : undefined);
   if (type?.type === "TSTypeReference") {
@@ -50,7 +70,7 @@ function isTestClockInstance(node: ESTree.Expression, sourceCode: SourceCode): b
       isTestClockModule(name.left, sourceCode)) return true;
     if (name.type === "Identifier") {
       const origin = importOrigin(name, sourceCode);
-      if (origin?.module === "effect/TestClock" && origin.name === "TestClock") return true;
+      if (origin !== undefined && testClockModules.has(origin.module) && origin.name === "TestClock") return true;
     }
   }
   if (definition.type !== "Variable" || definition.node.type !== "VariableDeclarator") return false;
@@ -83,7 +103,7 @@ export const noFakeTimersRule = defineRule({
         }
         if (isTestFile(context.filename) && callee.type === "Identifier") {
           const origin = importOrigin(callee, context.sourceCode);
-          if (origin?.module === "effect/TestClock" && testClockMethods.has(origin.name)) {
+          if (origin !== undefined && testClockModules.has(origin.module) && testClockMethods.has(origin.name)) {
             context.report({ node, messageId: "fakeTimers" });
           }
         }

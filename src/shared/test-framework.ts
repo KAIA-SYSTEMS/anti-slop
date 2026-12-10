@@ -72,7 +72,8 @@ export function isEffectExport(
   if (expression.type === "Identifier") {
     const origin = importOrigin(expression, sourceCode);
     return origin?.module === module && origin.name === name ||
-      origin?.module === `effect/${name}` && (origin.name === "*" || origin.name === "default");
+      (origin?.module === `${module}/${name}` || origin?.module === `effect/${name}`) &&
+        (origin.name === "*" || origin.name === "default");
   }
   if (expression.type !== "MemberExpression" || memberName(expression) !== name ||
     expression.object.type !== "Identifier") return false;
