@@ -41,6 +41,15 @@ function unwrap(expression: ESTree.Expression): ESTree.Expression {
   return expression;
 }
 
+function isLayerSucceed(callee: ESTree.Expression, sourceCode: SourceCode): boolean {
+  if (callee.type === "Identifier") {
+    const origin = importOrigin(callee, sourceCode);
+    return origin?.module === "effect/Layer" && origin.name === "succeed";
+  }
+  return callee.type === "MemberExpression" && memberName(callee) === "succeed" &&
+    isEffectExport(callee.object, sourceCode, "effect", "Layer");
+}
+
 function suppliesBehavior(
   expression: ESTree.Node,
   sourceCode: SourceCode,
@@ -190,8 +199,7 @@ export const noMockingRule = defineRule({
       const curried = node.callee.type === "CallExpression";
       const construction = node.callee.type === "CallExpression" ? node.callee : node;
       const callee = unwrap(construction.callee);
-      if (callee.type !== "MemberExpression" || memberName(callee) !== "succeed" ||
-        !isEffectExport(callee.object, context.sourceCode, "effect", "Layer")) return;
+      if (!isLayerSucceed(callee, context.sourceCode)) return;
       const [tag, directValue] = construction.arguments;
       if (curried && directValue !== undefined) return;
       const implementation = curried ? node.arguments[0] : directValue;

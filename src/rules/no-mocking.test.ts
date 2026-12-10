@@ -14,6 +14,8 @@ tester.run("anti-slop/no-mocking", noMockingRule, {
   valid: [
     { code: "import { Layer } from 'effect'; import { Repository } from './repository'; Layer.succeed(Repository, { read() {} });", filename: "application.ts", options: [{ serviceLayers }] },
     { code: "import { Layer } from './other'; import { Repository } from './repository'; Layer.succeed(Repository, { read() {} });", filename, options: [{ serviceLayers }] },
+    { code: "import { succeed } from './layer'; import { Repository } from './repository'; succeed(Repository, { read() {} });", filename, options: [{ serviceLayers }] },
+    { code: "import { succeed } from 'effect/Layer'; import { Repository } from './repository'; succeed(Repository, { value: 'configured' });", filename, options: [{ serviceLayers }] },
     { code: "import { Layer } from 'effect'; import { Repository } from './other'; Layer.succeed(Repository, { read() {} });", filename, options: [{ serviceLayers }] },
     { code: "import { Layer } from 'effect'; import { Config } from './repository'; Layer.succeed(Config, { prefix: 'test', retries: 2 });", filename, options: [{ serviceLayers }] },
     { code: "import { Layer } from 'effect'; class Config { static layer = live; } Layer.succeed(Config, { prefix: 'test' });", filename },
@@ -83,6 +85,8 @@ tester.run("anti-slop/no-mocking", noMockingRule, {
       "import { Layer } from 'effect'; import { Repository } from './repository'; Layer.succeed(Repository, { read() {} });",
       "import { Layer as Layers } from 'effect'; import { Repository as Port } from './repository'; const stub = { read: () => null }; Layers['succeed'](Port, stub);",
       "import * as Layer from 'effect/Layer'; import { Repository } from './repository'; Layer.succeed(Repository, () => null);",
+      "import { succeed } from 'effect/Layer'; import { Repository } from './repository'; succeed(Repository, { read() {} });",
+      "import { succeed as provide } from 'effect/Layer'; import { Repository } from './repository'; provide(Repository)({ read() {} });",
       "import { Layer } from 'effect'; import { Repository } from './repository'; Layer.succeed(Repository, Repository.of({ read: () => null }));",
       "import { Effect, Layer } from 'effect'; import { Repository } from './repository'; Layer.succeed(Repository)({ read: Effect.fn('read')(function* () {}) });",
     ].map((code) => ({ code, filename, options: [{ serviceLayers }], errors: [serviceStub] })),
