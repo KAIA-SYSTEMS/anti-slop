@@ -21,6 +21,19 @@ function isTestClockModule(node: ESTree.Expression, sourceCode: SourceCode): boo
     isEffectExport(node, sourceCode, "effect", "TestClock");
 }
 
+function isTestClockOperation(
+  callee: ESTree.CallExpression["callee"],
+  name: string,
+  sourceCode: SourceCode,
+): boolean {
+  if (callee.type === "Identifier") {
+    const origin = importOrigin(callee, sourceCode);
+    return origin !== undefined && testClockModules.has(origin.module) && origin.name === name;
+  }
+  return callee.type === "MemberExpression" && memberName(callee) === name &&
+    isTestClockModule(callee.object, sourceCode);
+}
+
 function isTestClockCallback(
   callback: ESTree.Node,
   parameter: ESTree.Node,
@@ -30,13 +43,7 @@ function isTestClockCallback(
   const call = callback.parent;
   if (callback.params[0] !== parameter || call.type !== "CallExpression" ||
     call.arguments[0] !== callback) return false;
-  const callee = call.callee;
-  if (callee.type === "Identifier") {
-    const origin = importOrigin(callee, sourceCode);
-    return origin !== undefined && testClockModules.has(origin.module) && origin.name === "testClockWith";
-  }
-  return callee.type === "MemberExpression" && memberName(callee) === "testClockWith" &&
-    isTestClockModule(callee.object, sourceCode);
+  return isTestClockOperation(call.callee, "testClockWith", sourceCode);
 }
 
 function callbackParameterType(
@@ -76,8 +83,7 @@ function isTestClockInstance(node: ESTree.Expression, sourceCode: SourceCode): b
   if (definition.type !== "Variable" || definition.node.type !== "VariableDeclarator") return false;
   const initializer = definition.node.init;
   const call = initializer?.type === "YieldExpression" ? initializer.argument : initializer;
-  return call?.type === "CallExpression" && call.callee.type === "MemberExpression" &&
-    memberName(call.callee) === "make" && isTestClockModule(call.callee.object, sourceCode);
+  return call?.type === "CallExpression" && isTestClockOperation(call.callee, "make", sourceCode);
 }
 
 /** Ban fake clocks and timer manipulation in tests. */

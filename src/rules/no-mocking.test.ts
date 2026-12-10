@@ -20,6 +20,8 @@ tester.run("anti-slop/no-mocking", noMockingRule, {
     { code: "import { Layer } from 'effect'; import { Config } from './repository'; Layer.succeed(Config, { prefix: 'test', retries: 2 });", filename, options: [{ serviceLayers }] },
     { code: "import { Layer } from 'effect'; class Config { static layer = live; } Layer.succeed(Config, { prefix: 'test' });", filename },
     { code: "import { Layer } from 'effect'; class FixturePort {} Layer.succeed(FixturePort, { read() {} });", filename },
+    { code: "import { Context, Effect, Layer } from 'effect'; class Repository extends Context.Service<Repository, { read: () => Effect.Effect<string> }>()('Repository') { static readonly Default = 'first'; } Layer.succeed(Repository, { read: () => Effect.succeed('fixture') });", filename },
+    { code: "import { Layer } from 'effect'; import { Repository } from './repository'; const value = Repository.of({ prefix: 'test' }); Layer.succeed(Repository, value);", filename, options: [{ serviceLayers }] },
     ...[
       ["vitest", "vi"], ["vite-plus/test", "vi"], ["@vitest/spy", "vi"], ["@jest/globals", "jest"],
     ].map(([module, api]) => ({
@@ -87,10 +89,14 @@ tester.run("anti-slop/no-mocking", noMockingRule, {
       "import * as Layer from 'effect/Layer'; import { Repository } from './repository'; Layer.succeed(Repository, () => null);",
       "import { succeed } from 'effect/Layer'; import { Repository } from './repository'; succeed(Repository, { read() {} });",
       "import { succeed as provide } from 'effect/Layer'; import { Repository } from './repository'; provide(Repository)({ read() {} });",
+      "import { Layer } from 'effect'; import * as Services from './repository'; Layer.succeed(Services.Repository, { read() {} });",
+      "import { Layer } from 'effect'; import { Repository } from './repository'; const reviewer = Repository.of({ read() {} }); Layer.succeed(Repository, reviewer);",
+      "import { Layer } from 'effect'; import { Repository } from './repository'; import * as Services from './repository'; const reviewer = Repository.of({ read() {} }); Layer.succeed(Services['Repository'], reviewer);",
       "import { Layer } from 'effect'; import { Repository } from './repository'; Layer.succeed(Repository, Repository.of({ read: () => null }));",
       "import { Effect, Layer } from 'effect'; import { Repository } from './repository'; Layer.succeed(Repository)({ read: Effect.fn('read')(function* () {}) });",
     ].map((code) => ({ code, filename, options: [{ serviceLayers }], errors: [serviceStub] })),
     { code: "import * as Fx from 'effect'; class Repository { static layer = live; } Fx.Layer.succeed(Repository, { read() {} });", filename, errors: [serviceStub] },
+    { code: "import { Context, Effect, Layer } from 'effect'; class Repository extends Context.Service<Repository, { read: () => Effect.Effect<string> }>()('Repository') { static readonly Default = Layer.effect(Repository, Effect.succeed({ read: () => Effect.succeed('live') })); } Layer.succeed(Repository, { read: () => Effect.succeed('stub') });", filename, errors: [serviceStub] },
     { code: "import { vi } from '@vitest/spy'; const { fn: make = fallback } = vi; make();", errors: [mockImport, mocking] },
     ...["vi.fn as typeof vi.fn", "vi.fn satisfies typeof vi.fn", "vi.fn!", "<typeof vi.fn>vi.fn", "(vi.fn)"].flatMap((expression) => [
       { code: `import { vi } from 'vitest'; (${expression})();`, errors: [mocking] },
