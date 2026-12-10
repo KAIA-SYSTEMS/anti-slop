@@ -31,6 +31,9 @@ const defaultModules = [
   "sinon", "msw", "nock", "fetch-mock", "vitest-mock-extended", "jest-mock-extended",
   "ts-mockito", "testdouble", "aws-sdk-client-mock", "@vitest/spy",
 ];
+const layerFactories = new Set([
+  "effect", "succeed", "scoped", "sync", "unwrap", "suspend", "merge", "mergeAll", "provide", "provideMerge",
+]);
 
 function unwrap(expression: ESTree.Expression): ESTree.Expression {
   while (expression.type === "TSAsExpression" || expression.type === "TSSatisfiesExpression" ||
@@ -41,34 +44,69 @@ function unwrap(expression: ESTree.Expression): ESTree.Expression {
   return expression;
 }
 
-function isLayerSucceed(callee: ESTree.Expression, sourceCode: SourceCode): boolean {
+function layerOperation(callee: ESTree.Expression, sourceCode: SourceCode): string | null {
   if (callee.type === "Identifier") {
     const origin = importOrigin(callee, sourceCode);
-    return origin?.module === "effect/Layer" && origin.name === "succeed";
+    return origin?.module === "effect/Layer" ? origin.name : null;
   }
-  return callee.type === "MemberExpression" && memberName(callee) === "succeed" &&
-    isEffectExport(callee.object, sourceCode, "effect", "Layer");
+  return callee.type === "MemberExpression" && isEffectExport(callee.object, sourceCode, "effect", "Layer")
+    ? memberName(callee) : null;
+}
+
+function buildsLayer(value: ESTree.Expression, sourceCode: SourceCode): boolean {
+  const expression = unwrap(value);
+  if (expression.type !== "CallExpression") return false;
+  const callee = unwrap(expression.callee);
+  if (callee.type === "MemberExpression" && memberName(callee) === "pipe") {
+    return buildsLayer(callee.object, sourceCode);
+  }
+  const operation = layerOperation(callee, sourceCode);
+  return operation !== null && layerFactories.has(operation);
+}
+
+function serviceImportOrigin(tag: ESTree.Expression, sourceCode: SourceCode) {
+  if (tag.type === "Identifier") return importOrigin(tag, sourceCode);
+  if (tag.type !== "MemberExpression" || tag.object.type !== "Identifier") return;
+  const origin = importOrigin(tag.object, sourceCode);
+  const name = memberName(tag);
+  if (origin?.name === "*" && name !== null) return { module: origin.module, name };
+}
+
+function sameServiceTag(left: ESTree.Expression, right: ESTree.Expression, sourceCode: SourceCode): boolean {
+  if (left.type === "Identifier" && right.type === "Identifier") {
+    const binding = resolveVariable(left, sourceCode);
+    if (binding !== null && binding === resolveVariable(right, sourceCode)) return true;
+  }
+  const origin = serviceImportOrigin(left, sourceCode);
+  const other = serviceImportOrigin(right, sourceCode);
+  return origin !== undefined && other?.module === origin.module && other.name === origin.name;
 }
 
 function suppliesBehavior(
   expression: ESTree.Node,
+  tag: ESTree.Expression,
   sourceCode: SourceCode,
   visited = new Set<Variable>(),
 ): boolean {
   if (expression.type === "TSAsExpression" || expression.type === "TSSatisfiesExpression" ||
     expression.type === "TSNonNullExpression" || expression.type === "TSTypeAssertion" ||
     expression.type === "ParenthesizedExpression") {
-    return suppliesBehavior(expression.expression, sourceCode, visited);
+    return suppliesBehavior(expression.expression, tag, sourceCode, visited);
   }
   if (expression.type === "ArrowFunctionExpression" || expression.type === "FunctionExpression") return true;
   if (expression.type === "ObjectExpression") {
     return expression.properties.some((property) =>
-      property.type === "SpreadElement" ? suppliesBehavior(property.argument, sourceCode, visited) :
+      property.type === "SpreadElement" ? suppliesBehavior(property.argument, tag, sourceCode, visited) :
         property.method || property.kind !== "init" ||
-        suppliesBehavior(property.value, sourceCode, visited),
+        suppliesBehavior(property.value, tag, sourceCode, visited),
     );
   }
   if (expression.type === "CallExpression") {
+    if (expression.callee.type === "MemberExpression" && memberName(expression.callee) === "of" &&
+      sameServiceTag(expression.callee.object, tag, sourceCode)) {
+      const [value] = expression.arguments;
+      return value !== undefined && suppliesBehavior(value, tag, sourceCode, visited);
+    }
     const callee = expression.callee.type === "CallExpression" ? expression.callee.callee : expression.callee;
     if (callee.type !== "MemberExpression") return false;
     const name = memberName(callee);
@@ -83,7 +121,7 @@ function suppliesBehavior(
   return definition?.type === "Variable" && definition.node.type === "VariableDeclarator" &&
     definition.node.init !== null && definition.parent?.type === "VariableDeclaration" &&
     definition.parent.kind === "const" &&
-    suppliesBehavior(definition.node.init, sourceCode, new Set(visited).add(variable));
+    suppliesBehavior(definition.node.init, tag, sourceCode, new Set(visited).add(variable));
 }
 
 /** Follow constant aliases back to a framework object or one of its mocking APIs. */
@@ -164,8 +202,7 @@ export const noMockingRule = defineRule({
   },
   createOnce(context) {
     const hasRealLayer = (tag: ESTree.Expression): boolean => {
-      if (tag.type !== "Identifier") return false;
-      const origin = importOrigin(tag, context.sourceCode);
+      const origin = serviceImportOrigin(tag, context.sourceCode);
       if (origin !== undefined) {
         // Oxlint has no cross-file type information. The project can name imported
         // tags whose live layers are assembled elsewhere.
@@ -176,13 +213,16 @@ export const noMockingRule = defineRule({
         const exports = Object.hasOwn(layers, origin.module) ? layers[origin.module] : undefined;
         return Array.isArray(exports) && exports.includes(origin.name);
       }
+      if (tag.type !== "Identifier") return false;
       const definition = resolveVariable(tag, context.sourceCode)?.defs[0];
       return definition?.type === "ClassName" &&
         (definition.node.type === "ClassDeclaration" || definition.node.type === "ClassExpression") &&
         definition.node.body.body.some((member) =>
           (member.type === "MethodDefinition" || member.type === "PropertyDefinition") &&
           member.static && !member.computed && member.key.type === "Identifier" &&
-          (member.key.name === "layer" || member.key.name === "Default"),
+          (member.key.name === "layer" || (member.key.name === "Default" &&
+            member.type === "PropertyDefinition" && member.value !== null &&
+            buildsLayer(member.value, context.sourceCode))),
         );
     };
 
@@ -199,19 +239,13 @@ export const noMockingRule = defineRule({
       const curried = node.callee.type === "CallExpression";
       const construction = node.callee.type === "CallExpression" ? node.callee : node;
       const callee = unwrap(construction.callee);
-      if (!isLayerSucceed(callee, context.sourceCode)) return;
-      const [tag, directValue] = construction.arguments;
+      if (layerOperation(callee, context.sourceCode) !== "succeed") return;
+      const [service, directValue] = construction.arguments;
       if (curried && directValue !== undefined) return;
       const implementation = curried ? node.arguments[0] : directValue;
-      if (tag?.type !== "Identifier" || implementation === undefined || !hasRealLayer(tag)) return;
-      const value = implementation.type === "CallExpression" &&
-        implementation.callee.type === "MemberExpression" &&
-        memberName(implementation.callee) === "of" &&
-        implementation.callee.object.type === "Identifier" &&
-        resolveVariable(implementation.callee.object, context.sourceCode) === resolveVariable(tag, context.sourceCode)
-        ? implementation.arguments[0]
-        : implementation;
-      if (value !== undefined && suppliesBehavior(value, context.sourceCode)) {
+      if (service === undefined || service.type === "SpreadElement" || implementation === undefined) return;
+      const tag = unwrap(service);
+      if (hasRealLayer(tag) && suppliesBehavior(implementation, tag, context.sourceCode)) {
         context.report({ node, messageId: "serviceStub" });
       }
     };
