@@ -1,7 +1,10 @@
 import { defineRule } from "@oxlint/plugins";
 
 import { isPackageImport } from "../shared/imported-module.ts";
-import { isTestFrameworkObject, memberName } from "../shared/test-framework.ts";
+import { resolveVariable } from "../shared/local-bindings.ts";
+import { importOrigin, isEffectExport, isTestFile, isTestFrameworkObject, memberName } from "../shared/test-framework.ts";
+
+import type { ESTree, SourceCode } from "@oxlint/plugins";
 
 const timerMethods = new Set([
   "useFakeTimers", "useRealTimers", "setSystemTime", "getMockedSystemTime",
@@ -10,6 +13,52 @@ const timerMethods = new Set([
   "runOnlyPendingTimers", "runOnlyPendingTimersAsync", "clearAllTimers",
 ]);
 const timerModules = ["@sinonjs/fake-timers"];
+const testClockMethods = new Set(["adjust", "setTime"]);
+
+function isTestClockModule(node: ESTree.Expression, sourceCode: SourceCode): boolean {
+  return isEffectExport(node, sourceCode, "effect/testing", "TestClock") ||
+    isEffectExport(node, sourceCode, "effect", "TestClock");
+}
+
+function callbackParameterType(
+  callback: ESTree.Node,
+  parameter: ESTree.Node,
+  sourceCode: SourceCode,
+): ESTree.TSType | undefined {
+  if (callback.type !== "ArrowFunctionExpression" && callback.type !== "FunctionExpression") return;
+  const call = callback.parent;
+  if (call.type !== "CallExpression" || call.callee.type !== "Identifier") return;
+  const definition = resolveVariable(call.callee, sourceCode)?.defs[0]?.node;
+  if (definition?.type !== "FunctionDeclaration") return;
+  const input = definition.params[call.arguments.indexOf(callback)];
+  const annotation = input?.type === "Identifier" ? input.typeAnnotation?.typeAnnotation : undefined;
+  if (annotation?.type !== "TSFunctionType") return;
+  const param = annotation.params[callback.params.findIndex((param) => param === parameter)];
+  return param?.type === "Identifier" ? param.typeAnnotation?.typeAnnotation : undefined;
+}
+
+function isTestClockInstance(node: ESTree.Expression, sourceCode: SourceCode): boolean {
+  if (node.type !== "Identifier") return false;
+  const definition = resolveVariable(node, sourceCode)?.defs[0];
+  if (definition?.name.type !== "Identifier") return false;
+  const binding = definition.name;
+  const type = binding.typeAnnotation?.typeAnnotation ??
+    (definition.type === "Parameter" ? callbackParameterType(definition.node, binding, sourceCode) : undefined);
+  if (type?.type === "TSTypeReference") {
+    const name = type.typeName;
+    if (name.type === "TSQualifiedName" && name.right.name === "TestClock" && name.left.type === "Identifier" &&
+      isTestClockModule(name.left, sourceCode)) return true;
+    if (name.type === "Identifier") {
+      const origin = importOrigin(name, sourceCode);
+      if (origin?.module === "effect/TestClock" && origin.name === "TestClock") return true;
+    }
+  }
+  if (definition.type !== "Variable" || definition.node.type !== "VariableDeclarator") return false;
+  const initializer = definition.node.init;
+  const call = initializer?.type === "YieldExpression" ? initializer.argument : initializer;
+  return call?.type === "CallExpression" && call.callee.type === "MemberExpression" &&
+    memberName(call.callee) === "make" && isTestClockModule(call.callee.object, sourceCode);
+}
 
 /** Ban fake clocks and timer manipulation in tests. */
 export const noFakeTimersRule = defineRule({
@@ -32,9 +81,19 @@ export const noFakeTimersRule = defineRule({
             context.report({ node, messageId: "fakeTimers" });
           }
         }
+        if (isTestFile(context.filename) && callee.type === "Identifier") {
+          const origin = importOrigin(callee, context.sourceCode);
+          if (origin?.module === "effect/TestClock" && testClockMethods.has(origin.name)) {
+            context.report({ node, messageId: "fakeTimers" });
+          }
+        }
         if (callee.type !== "MemberExpression") return;
         const name = memberName(callee);
-        if (name !== null && timerMethods.has(name) && isTestFrameworkObject(context.sourceCode, callee.object)) {
+        if (name === null) return;
+        if (timerMethods.has(name) && isTestFrameworkObject(context.sourceCode, callee.object) ||
+          testClockMethods.has(name) && isTestFile(context.filename) &&
+          (isTestClockModule(callee.object, context.sourceCode) ||
+            isTestClockInstance(callee.object, context.sourceCode))) {
           context.report({ node, messageId: "fakeTimers" });
         }
       },

@@ -4,9 +4,14 @@ import { noFakeTimersRule } from "./no-fake-timers.ts";
 
 const tester = new RuleTester({ languageOptions: { parserOptions: { lang: "ts" } } });
 const error = { messageId: "fakeTimers" };
+const filename = "clock.test.ts";
 
 tester.run("anti-slop/no-fake-timers", noFakeTimersRule, {
   valid: [
+    { code: "import { TestClock } from 'effect/testing'; TestClock.adjust(10);", filename: "clock.ts" },
+    { code: "import { TestClock } from './clock'; TestClock.adjust(10);", filename },
+    { code: "import { TestClock } from 'effect/testing'; function use(TestClock: { adjust(ms: number): void }) { TestClock.adjust(10); }", filename },
+    { code: "import { TestClock } from 'effect/testing'; TestClock.layer();", filename },
     "await new Promise((resolve) => setTimeout(resolve, 10));",
     "expect(x).toBe(1);",
     "vi.fn(); vi.spyOn(store, 'save'); jest.mock('./store');",
@@ -23,6 +28,17 @@ tester.run("anti-slop/no-fake-timers", noFakeTimersRule, {
     "import(moduleName); require(moduleName); require();",
   ],
   invalid: [
+    ...[
+      "import { TestClock } from 'effect/testing'; TestClock.adjust(10);",
+      "import { TestClock as Clock } from 'effect/testing'; Clock['setTime'](10);",
+      "import * as Testing from 'effect/testing'; Testing.TestClock.adjust(10);",
+      "import { TestClock } from 'effect'; TestClock.adjust(10);",
+      "import * as Clock from 'effect/TestClock'; Clock.setTime(0);",
+      "import { adjust as jump } from 'effect/TestClock'; jump(10);",
+      "import { TestClock as Clock } from 'effect/testing'; function* test() { const clock = yield* Clock.make(); yield* clock.setTime(0); }",
+      "import { TestClock } from 'effect/testing'; const test = (clock: TestClock.TestClock) => clock.adjust(10);",
+      "import { TestClock } from 'effect/testing'; function withClock(run: (clock: TestClock.TestClock) => void) {} withClock(clock => clock.adjust(10));",
+    ].map((code) => ({ code, filename, errors: [error] })),
     ...[
       "useFakeTimers", "useRealTimers", "setSystemTime", "getMockedSystemTime",
       "advanceTimersByTime", "advanceTimersByTimeAsync", "advanceTimersToNextTimer",

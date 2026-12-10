@@ -1,17 +1,6 @@
-import type { ESTree, Scope, SourceCode, Variable } from "@oxlint/plugins";
+import type { ESTree, SourceCode } from "@oxlint/plugins";
 
-function resolveVariable(
-  sourceCode: SourceCode,
-  identifier: ESTree.IdentifierReference,
-): Variable | null {
-  let scope: Scope | null = sourceCode.getScope(identifier);
-  while (scope !== null) {
-    const variable = scope.set.get(identifier.name);
-    if (variable !== undefined) return variable;
-    scope = scope.upper;
-  }
-  return null;
-}
+import { resolveVariable } from "./local-bindings.ts";
 
 export function importedName(node: ESTree.Node): string | null {
   if (node.type !== "ImportSpecifier") return null;
@@ -30,7 +19,7 @@ export function isTestFrameworkObject(
     return true;
   }
 
-  const variable = resolveVariable(sourceCode, expression);
+  const variable = resolveVariable(expression, sourceCode);
   if (variable === null || variable.defs.length === 0) {
     return expression.name === "vi" || expression.name === "jest";
   }
@@ -55,4 +44,38 @@ export function memberName(expression: ESTree.MemberExpression): string | null {
     : property.type === "Identifier"
       ? property.name
       : null;
+}
+
+export function isTestFile(filename: string): boolean {
+  return /(?:^|[/\\])(?:__tests__|tests?)[/\\]|\.(?:test|spec)\.[cm]?[jt]sx?$/.test(filename);
+}
+
+/** Read the source and original export of a named, default, or namespace import. */
+export function importOrigin(
+  identifier: Extract<ESTree.Node, { type: "Identifier" }>,
+  sourceCode: SourceCode,
+): { module: string; name: string } | undefined {
+  const definition = resolveVariable(identifier, sourceCode)?.defs[0];
+  if (definition?.type !== "ImportBinding" || definition.parent?.type !== "ImportDeclaration") return;
+  return {
+    module: definition.parent.source.value,
+    name: importedName(definition.node) ?? (definition.node.type === "ImportNamespaceSpecifier" ? "*" : "default"),
+  };
+}
+
+export function isEffectExport(
+  expression: ESTree.Expression,
+  sourceCode: SourceCode,
+  module: string,
+  name: string,
+): boolean {
+  if (expression.type === "Identifier") {
+    const origin = importOrigin(expression, sourceCode);
+    return origin?.module === module && origin.name === name ||
+      origin?.module === `effect/${name}` && (origin.name === "*" || origin.name === "default");
+  }
+  if (expression.type !== "MemberExpression" || memberName(expression) !== name ||
+    expression.object.type !== "Identifier") return false;
+  const origin = importOrigin(expression.object, sourceCode);
+  return origin?.module === module && origin.name === "*";
 }
