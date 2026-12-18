@@ -12,18 +12,19 @@
     "check": "pnpm lint && pnpm test && pnpm typecheck && pnpm check:skill-assets",
     "lint": "oxlint src",
     "test": "tsx src/rules/no-conditional-empty-object-spread.test.ts && tsx src/rules/no-unsafe-dictionary-type.test.ts && tsx src/rules/no-unsafe-map-type.test.ts && tsx src/rules/no-unsafe-utility-type.test.ts && tsx src/rules/no-known-value-widening.test.ts && tsx src/rules/no-object-parameters.test.ts && tsx src/rules/no-runtime-typeof.test.ts && tsx src/rules/no-shape-in-symbol-names.test.ts && tsx src/rules/no-unknown-parameters.test.ts && tsx src/rules/no-unknown-returns.test.ts && tsx src/rules/no-unknown-type-aliases.test.ts && tsx src/rules/no-widen-then-assert.test.ts && tsx src/rules/no-reflect-get.test.ts && tsx src/rules/no-reflect-apply.test.ts && tsx src/rules/no-mocking.test.ts && tsx src/rules/no-fake-timers.test.ts && tsx src/rules/require-safety-comment-for-type-assertion.test.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsrs --noEmit",
     "sync:skill-assets": "node scripts/sync-skill-assets.mjs",
     "check:skill-assets": "node scripts/sync-skill-assets.mjs --check"
   },
   "dependencies": {
-    "@oxlint/plugins": "1.96.0"
+    "@oxlint/plugins": "1.98.0"
   },
   "devDependencies": {
     "@types/node": "26.6.11",
-    "oxlint": "1.96.0",
+    "oxlint": "1.98.0",
+    "tsrs": "7.1.0",
     "tsx": "4.23.15",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   },
   "packageManager": "pnpm@12.9.1",
   "license": "MIT"
