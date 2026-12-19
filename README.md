@@ -44,16 +44,20 @@ export default defineConfig({
   // A `plugins` list replaces Oxlint's defaults, so keep them next to "import".
   plugins: ["typescript", "unicorn", "oxc", "import"],
   rules: {
+    "anti-slop/no-boolean-literal-argument": "error",
     "anti-slop/no-chained-type-assertions": "error",
+    "anti-slop/no-complex-ternary": "error",
     "anti-slop/no-conditional-empty-object-spread": "error",
     "anti-slop/no-known-value-widening": "error",
     "anti-slop/no-mocking": "error",
     "anti-slop/no-fake-timers": "error",
+    "anti-slop/no-forwarding-wrapper": "error",
     "anti-slop/no-object-parameters": "error",
     "anti-slop/no-reflect-apply": "error",
     "anti-slop/no-reflect-get": "error",
     "anti-slop/no-runtime-typeof": "error",
     "anti-slop/no-shape-in-symbol-names": "error",
+    "anti-slop/no-unexplained-swallowed-error": "error",
     "anti-slop/no-unknown-parameters": "error",
     "anti-slop/no-unknown-returns": "error",
     "anti-slop/no-unknown-type-aliases": "error",
@@ -62,7 +66,11 @@ export default defineConfig({
     "anti-slop/no-unsafe-utility-type": "error",
     "anti-slop/no-widen-then-assert": "error",
     "anti-slop/require-safety-comment-for-type-assertion": "error",
-    "import/no-cycle": "error"
+    "import/no-cycle": "error",
+    // Built-in rules that cover related slop; anti-slop does not duplicate them.
+    "eslint/no-nested-ternary": "error",
+    "eslint/no-implicit-coercion": ["error", { "boolean": true, "number": false, "string": false }],
+    "unicorn/prefer-structured-clone": "error"
   }
 });
 ```
@@ -71,16 +79,20 @@ The same `jsPlugins` entry and rules work under `lint` in a Vite+ config. Add `"
 
 ## Rules
 
+- `no-boolean-literal-argument` — rejects bare `true`/`false` arguments in multi-argument calls to functions declared in the same file or imported by relative path; split the function or pass a named option.
 - `no-chained-type-assertions` — rejects nested type assertions that fabricate evidence.
+- `no-complex-ternary` — rejects a ternary hidden inside another ternary through a template literal, call, array or object, and ternaries whose condition joins four or more checks. Pair it with the built-in `no-nested-ternary`, which covers direct nesting.
 - `no-conditional-empty-object-spread` — rejects conditional spreads that use `{}` to omit fields.
 - `no-known-value-widening` — rejects known values widened to `unknown`, `object`, or open dictionaries while permitting exact object contracts and genuinely dynamic dictionary accumulators.
 - `no-mocking` — rejects Vitest and Jest mocks, spies, stubs, mock configuration and inspection, mock matchers, mock type/value imports, and mocking libraries; test through the real interface.
 - `no-fake-timers` — rejects Vitest and Jest fake clock/timer APIs and imports from `@sinonjs/fake-timers`; use real timer behavior.
+- `no-forwarding-wrapper` — rejects named functions whose whole body passes their own parameters, unchanged and in order, to another plain function.
 - `no-object-parameters` — rejects the broad `object` type on function inputs.
 - `no-reflect-apply` — rejects `Reflect.apply` in favor of typed function calls.
 - `no-reflect-get` — rejects `Reflect.get` in favor of typed property access or boundary parsing.
 - `no-runtime-typeof` — requires schema decoding instead of ad hoc `typeof` narrowing for explicitly `unknown` values; typed-union branching and feature detection remain valid.
 - `no-shape-in-symbol-names` — rejects `shape` in locally controlled declaration names without banning external member access such as `schema.shape`.
+- `no-unexplained-swallowed-error` — requires a comment saying why wherever an error is dropped without being read: `catch` clauses, promise `.catch`/`.then` rejection handlers, and Effect `catch*`, `ignore`, `orDie`, `try`/`tryPromise` and `match` handlers.
 - `no-unknown-parameters` — rejects `unknown` inputs unless a nearby `BOUNDARY:` comment names the unavoidable raw source and callers decode it immediately.
 - `no-unknown-returns` — rejects function contracts that return `unknown` or `Promise<unknown>`.
 - `no-unknown-type-aliases` — rejects aliases that merely conceal `unknown`.
@@ -132,11 +144,36 @@ gate therefore has a different policy and should not be treated as equivalent.
 
 Each snippet below is rejected by the named rule.
 
+### `no-boolean-literal-argument`
+
+```ts
+function save(user: User, sealed: boolean) {}
+save(user, true);
+```
+
+The call site does not say what `true` switches. Split the function in two
+(`saveSealed(user)`), or take a named option (`save(user, { sealed: true })`)
+or a string union. Single-argument calls such as `setOpen(true)` and functions
+the file does not own (globals, members, package imports) are not reported.
+
 ### `no-chained-type-assertions`
 
 ```ts
 const user = input as object as User;
 ```
+
+### `no-complex-ternary`
+
+```ts
+const url = secure ? `https://${host}${port ? `:${port}` : ""}` : null;
+const label = ready && signedIn && !locked && !expired ? "open" : "closed";
+```
+
+Compute the inner value first with if/else or a lookup object and store it in a
+named const; name a compound condition (`const canOpen = ready && signedIn && !locked && !expired`).
+Direct nesting (`a ? b : c ? d : e`) is reported by the built-in `no-nested-ternary`.
+A function or a JSX element inside a branch starts a new expression, so JSX
+conditional rendering inside a branch element is not reported.
 
 ### `no-conditional-empty-object-spread`
 
@@ -239,6 +276,18 @@ const result = await scheduler.runAfter(100, () => "ready");
 expect(result).toBe("ready");
 ```
 
+### `no-forwarding-wrapper`
+
+```ts
+function formatDay(date: Date): string {
+  return formatDate(date);
+}
+```
+
+Call `formatDate` directly. Wrappers that add work, fix an argument, reorder
+arguments, call a method (which binds `this`), declare a type predicate or type
+parameters, or are `async` are not reported.
+
 ### `no-object-parameters`
 
 ```ts
@@ -276,6 +325,26 @@ feature detection such as `typeof Headers !== "undefined"` remain valid.
 interface UserShape {
   id: string;
 }
+```
+
+### `no-unexplained-swallowed-error`
+
+```ts
+try {
+  run();
+} catch {
+  fallback();
+}
+
+await socket.close().catch(() => undefined);
+```
+
+Read the error, or say why it can be dropped in a comment on the line above
+(or as the first line of the `catch` block):
+
+```ts
+// The socket may already be closed.
+await socket.close().catch(() => undefined);
 ```
 
 ### `no-unknown-parameters`
